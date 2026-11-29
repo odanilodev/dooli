@@ -24,6 +24,7 @@ class TeamService
         private readonly DatalogService $audit,
         private readonly ScheduleService $schedules,
         private readonly AccessGrantService $accessGrants,
+        private readonly StoreProductService $storeProducts,
     ) {}
 
     public function paginate(array $filters, int $perPage = 20): LengthAwarePaginator
@@ -128,12 +129,16 @@ class TeamService
             ],
         ]);
 
+        $this->storeProducts->refreshCourseIdsForTeam((int) $team->id);
+
         $this->audit->log('team', 'attach_course', 'team', "Curso {$course->name} associado à turma {$team->name}");
     }
 
     public function detachCourse(Team $team, int $courseId): void
     {
         $team->courses()->detach($courseId);
+
+        $this->storeProducts->refreshCourseIdsForTeam((int) $team->id);
 
         $this->schedules->pruneUnreachable($team);
     }
