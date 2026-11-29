@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\ApiController;
 use App\Http\Resources\AdminOrderDetailResource;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
+use App\Models\StoreProduct;
 use App\Services\OrderService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -28,7 +29,7 @@ class OrderController extends ApiController
 
         $paginator = $this->orders->paginate(
             filters: $this->salesFilters($request, [
-                'search', 'status', 'source', 'user_id', 'seller_id',
+                'search', 'status', 'source', 'user_id', 'seller_id', 'store_product_id',
                 'date_from', 'date_to', 'sort', 'direction',
             ]),
             perPage: $this->perPage($request),
@@ -42,8 +43,27 @@ class OrderController extends ApiController
         $this->authorize('viewAny', Order::class);
 
         return ApiResponse::success($this->orders->summary(
-            $this->salesFilters($request, ['search', 'seller_id', 'source', 'date_from', 'date_to']),
+            $this->salesFilters($request, ['search', 'seller_id', 'store_product_id', 'source', 'date_from', 'date_to']),
         ));
+    }
+
+    /**
+     * Opções do filtro por produto da tela de vendas.
+     */
+    public function products(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Order::class);
+
+        return ApiResponse::success(
+            $this->orders->soldProducts($request->user())
+                ->map(fn (StoreProduct $product) => [
+                    'id' => $product->id,
+                    'title' => $product->title,
+                    'deleted' => $product->trashed(),
+                ])
+                ->values()
+                ->all(),
+        );
     }
 
     public function export(Request $request): StreamedResponse
@@ -51,7 +71,7 @@ class OrderController extends ApiController
         $this->authorize('viewAny', Order::class);
 
         $rows = $this->orders->exportRows($this->salesFilters($request, [
-            'search', 'status', 'source', 'seller_id', 'date_from', 'date_to',
+            'search', 'status', 'source', 'seller_id', 'store_product_id', 'date_from', 'date_to',
             'sort', 'direction',
         ]));
 

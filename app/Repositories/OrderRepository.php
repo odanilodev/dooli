@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\RefundStatus;
 use App\Models\Order;
 use App\Models\Refund;
+use App\Models\StoreProduct;
 use App\Models\User;
 use App\Support\SalesVisibility;
 use Illuminate\Database\Eloquent\Builder;
@@ -44,9 +45,14 @@ class OrderRepository extends BaseRepository
     {
         $search = trim((string) ($filters['search'] ?? ''));
         $viewer = $filters['viewer'] ?? null;
-        unset($filters['search'], $filters['viewer']);
+        $productId = $filters['store_product_id'] ?? null;
+        unset($filters['search'], $filters['viewer'], $filters['store_product_id']);
 
         parent::applyFilters($query, $filters);
+
+        if (is_scalar($productId) && $productId !== '') {
+            $query->whereHas('items', fn (Builder $item) => $item->where('store_product_id', $productId));
+        }
 
         // Escopo do vendedor: vale para listagem, totais e exportação, independente dos filtros.
         if ($viewer instanceof User) {
@@ -109,6 +115,22 @@ class OrderRepository extends BaseRepository
         $this->applyFilters($query, $filters);
 
         return $query->latest($this->model->qualifyColumn('id'))->get();
+    }
+
+    /**
+     * Produtos que aparecem nas vendas visíveis ao usuário, inclusive os excluídos.
+     *
+     * @return Collection<int, StoreProduct>
+     */
+    public function soldProducts(User $viewer): Collection
+    {
+        $orderIds = SalesVisibility::apply($this->query(), $viewer)
+            ->select($this->model->qualifyColumn('id'));
+
+        return StoreProduct::withTrashed()
+            ->whereHas('orderItems', fn (Builder $item) => $item->whereIn('order_id', $orderIds))
+            ->orderBy('title')
+            ->get(['id', 'title', 'deleted_at']);
     }
 
     public function countCouponUsageForUser(int $couponId, int $userId): int

@@ -344,6 +344,7 @@ Route::middleware(['auth:sanctum', 'active', 'company', 'throttle:api'])->group(
         Route::middleware('menu.access:/admin/vendas')->group(function () {
             Route::get('orders/summary', [AdminOrderController::class, 'summary']);
             Route::get('orders/export', [AdminOrderController::class, 'export']);
+            Route::get('orders/products', [AdminOrderController::class, 'products']);
             Route::apiResource('orders', AdminOrderController::class)->only(['index', 'show']);
         });
 
