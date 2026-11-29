@@ -32,6 +32,14 @@ class StoreProductSeeder extends Seeder
             ],
         );
 
+        // A compra só matricula na turma: o curso precisa estar nela.
+        $team->courses()->syncWithoutDetaching([
+            $course->id => [
+                'company_id' => $company->id,
+                'status' => GeneralStatus::Active->value,
+            ],
+        ]);
+
         $storeProducts = [
             [
                 'title' => 'Curso de PHP',

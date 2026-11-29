@@ -314,6 +314,73 @@ class AdminTeamTest extends TestCase
         $this->assertSame('active', $pivot->status);
     }
 
+    public function test_student_expiry_given_as_date_lasts_until_the_end_of_the_day(): void
+    {
+        $token = $this->apiLogin($this->admin);
+        $team = Team::factory()->create(['company_id' => $this->company->id]);
+        $today = now()->toDateString();
+        $nextMonth = now()->addMonth()->toDateString();
+
+        $this->withToken($token)
+            ->postJson("/api/v1/admin/teams/{$team->id}/students", [
+                'user_id' => $this->student->id,
+                'expired_at' => $today,
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('team_users', [
+            'team_id' => $team->id,
+            'user_id' => $this->student->id,
+            'status' => 'active',
+            'expired_at' => "{$today} 23:59:59",
+        ]);
+
+        $this->withToken($token)
+            ->putJson("/api/v1/admin/teams/{$team->id}/students/{$this->student->id}", [
+                'status' => 'active',
+                'expired_at' => $nextMonth,
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('team_users', [
+            'team_id' => $team->id,
+            'user_id' => $this->student->id,
+            'status' => 'active',
+            'expired_at' => "{$nextMonth} 23:59:59",
+        ]);
+    }
+
+    public function test_update_student_keeps_the_chosen_date_when_access_ends(): void
+    {
+        $token = $this->apiLogin($this->admin);
+        $team = Team::factory()->create(['company_id' => $this->company->id]);
+
+        $this->withToken($token)
+            ->postJson("/api/v1/admin/teams/{$team->id}/students", ['user_id' => $this->student->id])
+            ->assertOk();
+
+        $cases = [
+            'data passada' => ['active', now()->subDays(3)->toDateString()],
+            'vínculo inativo' => ['inactive', now()->addMonth()->toDateString()],
+        ];
+
+        foreach ($cases as [$status, $date]) {
+            $this->withToken($token)
+                ->putJson("/api/v1/admin/teams/{$team->id}/students/{$this->student->id}", [
+                    'status' => $status,
+                    'expired_at' => $date,
+                ])
+                ->assertOk();
+
+            $this->assertDatabaseHas('team_users', [
+                'team_id' => $team->id,
+                'user_id' => $this->student->id,
+                'status' => 'inactive',
+                'expired_at' => "{$date} 23:59:59",
+            ]);
+        }
+    }
+
     public function test_update_student_requires_membership(): void
     {
         $team = Team::factory()->create(['company_id' => $this->company->id]);

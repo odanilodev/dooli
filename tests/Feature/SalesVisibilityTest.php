@@ -309,8 +309,8 @@ class SalesVisibilityTest extends TestCase
                 ->assertJsonPath('data.kpis.revenue', 90)
                 ->assertJsonPath('data.kpis.orders_paid', 1)
                 ->assertJsonPath('data.kpis.orders_total', 1)
-                ->assertJsonPath('data.top_courses.0.sales', 1)
-                ->assertJsonPath('data.top_courses.0.revenue', 100);
+                ->assertJsonPath('data.top_products.0.sales', 1)
+                ->assertJsonPath('data.top_products.0.revenue', 100);
 
             $this->assertSame([$this->ownOrder->id], $response->json('data.recent_orders.*.id'));
             $this->assertSame([$this->ownOrder->user_id], $response->json('data.top_buyers.*.id'));
@@ -323,7 +323,7 @@ class SalesVisibilityTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.kpis.revenue', 690)
             ->assertJsonPath('data.kpis.orders_total', 3)
-            ->assertJsonPath('data.top_courses.0.sales', 3);
+            ->assertJsonPath('data.top_products.0.sales', 3);
     }
 
     public function test_sales_audit_log_is_hidden_from_non_admins(): void

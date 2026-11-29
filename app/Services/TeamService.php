@@ -24,6 +24,7 @@ class TeamService
         private readonly DatalogService $audit,
         private readonly ScheduleService $schedules,
         private readonly AccessGrantService $accessGrants,
+        private readonly StoreProductService $storeProducts,
     ) {}
 
     public function paginate(array $filters, int $perPage = 20): LengthAwarePaginator
@@ -128,12 +129,16 @@ class TeamService
             ],
         ]);
 
+        $this->storeProducts->refreshCourseIdsForTeam((int) $team->id);
+
         $this->audit->log('team', 'attach_course', 'team', "Curso {$course->name} associado à turma {$team->name}");
     }
 
     public function detachCourse(Team $team, int $courseId): void
     {
         $team->courses()->detach($courseId);
+
+        $this->storeProducts->refreshCourseIdsForTeam((int) $team->id);
 
         $this->schedules->pruneUnreachable($team);
     }
@@ -340,7 +345,13 @@ class TeamService
 
         $this->accessGrants->syncTeamMembership((int) $team->company_id, (int) $team->id, $userId);
 
-        $this->audit->log('team', 'update_student', 'team', "Vínculo do aluno {$userId} atualizado na turma {$team->name}");
+        // Sem acesso vigente (data passada ou vínculo inativo) a sincronização grava o
+        // momento atual; aqui vale a data que o admin escolheu.
+        if ($expires !== null) {
+            $team->users()->updateExistingPivot($userId, ['expired_at' => $expires]);
+        }
+
+        $this->audit->log('team', 'update_student', 'team',"Vínculo do aluno {$userId} atualizado na turma {$team->name}");
     }
 
     public function students(Team $team, array $filters, int $perPage = 10): LengthAwarePaginator

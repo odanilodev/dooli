@@ -93,6 +93,10 @@ class TeamStatusAccessTest extends TestCase
             'company_id' => $this->company->id,
             'status' => GeneralStatus::Active->value,
         ]);
+        $team->courses()->attach($data['course']->id, [
+            'company_id' => $this->company->id,
+            'status' => GeneralStatus::Active->value,
+        ]);
 
         $product = StoreProduct::factory()->create([
             'company_id' => $this->company->id,
@@ -106,10 +110,6 @@ class TeamStatusAccessTest extends TestCase
 
         app(EnrollmentService::class)->grantAccess($this->student->id, $product);
 
-        $this->assertDatabaseHas('team_courses', [
-            'team_id' => $team->id,
-            'course_id' => $data['course']->id,
-        ]);
         $this->assertDatabaseHas('team_users', [
             'team_id' => $team->id,
             'user_id' => $this->student->id,

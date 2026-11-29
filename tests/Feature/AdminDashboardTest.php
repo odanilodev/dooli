@@ -118,12 +118,45 @@ class AdminDashboardTest extends TestCase
         $this->assertEquals(3, $response->json('data.kpis.orders_total'));
         $this->assertEquals(65, $response->json('data.kpis.avg_ticket'));
 
-        $this->assertEquals(2, $response->json('data.top_courses.0.sales'));
-        $this->assertEquals(130, $response->json('data.top_courses.0.revenue'));
+        $this->assertEquals(2, $response->json('data.top_products.0.sales'));
+        $this->assertEquals(130, $response->json('data.top_products.0.revenue'));
         $this->assertEquals($this->student->id, $response->json('data.top_buyers.0.id'));
         $this->assertEquals(2, $response->json('data.top_buyers.0.orders_count'));
         $this->assertEquals($this->student->id, $response->json('data.recent_students.0.id'));
         $this->assertEquals(1, $response->json('data.students_per_course.0.students_count'));
+    }
+
+    public function test_top_products_shows_the_sold_product_and_not_its_main_course(): void
+    {
+        $course = $this->buildCourse($this->company->id);
+
+        // Dois produtos com o mesmo curso principal: cada venda fica no seu produto.
+        [$annual, $semester, $toolOnly] = collect([
+            ['Anual', $course['course']->id],
+            ['Semestral', $course['course']->id],
+            ['Só ferramenta', null],
+        ])->map(fn (array $data) => StoreProduct::factory()->create([
+            'company_id' => $this->company->id,
+            'title' => $data[0],
+            'course_id' => $data[1],
+        ]))->all();
+
+        $this->order($annual, OrderStatus::Paid, 200, now());
+        $this->order($annual, OrderStatus::Paid, 200, now());
+        $this->order($semester, OrderStatus::Paid, 100, now());
+        $this->order($toolOnly, OrderStatus::Paid, 50, now());
+        $annual->delete();
+
+        $response = $this->withToken($this->apiLogin($this->admin))
+            ->getJson('/api/v1/admin/dashboard')
+            ->assertOk();
+
+        $this->assertSame(
+            ['Anual', 'Semestral', 'Só ferramenta'],
+            $response->json('data.top_products.*.name'),
+        );
+        $this->assertSame([2, 1, 1], $response->json('data.top_products.*.sales'));
+        $this->assertEquals([400, 100, 50], $response->json('data.top_products.*.revenue'));
     }
 
     public function test_period_filter_changes_the_numbers(): void
@@ -205,9 +238,9 @@ class AdminDashboardTest extends TestCase
         $this->assertEquals(30, $response->json('data.kpis.revenue'));
         $this->assertCount(1, $response->json('data.recent_orders'));
         $this->assertEquals(30, $response->json('data.recent_orders.0.total'));
-        $this->assertCount(1, $response->json('data.top_courses'));
-        $this->assertEquals(1, $response->json('data.top_courses.0.sales'));
-        $this->assertEquals(30, $response->json('data.top_courses.0.revenue'));
+        $this->assertCount(1, $response->json('data.top_products'));
+        $this->assertEquals(1, $response->json('data.top_products.0.sales'));
+        $this->assertEquals(30, $response->json('data.top_products.0.revenue'));
         $this->assertCount(1, $response->json('data.top_buyers'));
         $this->assertEquals(1, $response->json('data.top_buyers.0.orders_count'));
         $this->assertEquals(30, $response->json('data.top_buyers.0.total'));

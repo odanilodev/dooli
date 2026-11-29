@@ -10,6 +10,7 @@ use App\Support\CompanyContext;
 use App\Support\ImageStorage;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -106,6 +107,50 @@ class StoreProductService
         ])->all();
 
         $storeProduct->teams()->sync($sync);
+
+        $this->refreshCourseId($storeProduct);
+    }
+
+    /**
+     * Mantém o curso principal coerente com as turmas do produto: o atual é preservado
+     * enquanto alguma turma ainda o libera; senão passa a ser o primeiro disponível.
+     */
+    public function refreshCourseId(StoreProduct $storeProduct): void
+    {
+        $courseIds = $this->activeCourseIds($storeProduct->teams()->pluck('teams.id')->all());
+
+        if ($courseIds->contains((int) $storeProduct->course_id)) {
+            return;
+        }
+
+        $storeProduct->forceFill(['course_id' => $courseIds->first()])->save();
+    }
+
+    /**
+     * Para chamar quando os cursos de uma turma mudam.
+     */
+    public function refreshCourseIdsForTeam(int $teamId): void
+    {
+        StoreProduct::query()
+            ->whereHas('teams', fn ($query) => $query->whereKey($teamId))
+            ->get()
+            ->each(fn (StoreProduct $storeProduct) => $this->refreshCourseId($storeProduct));
+    }
+
+    /**
+     * Cursos ativos das turmas, em ordem de preferência para curso principal.
+     *
+     * @return Collection<int, int>
+     */
+    private function activeCourseIds(array $teamIds): Collection
+    {
+        return TeamCourse::query()
+            ->whereIn('team_id', $teamIds)
+            ->where('status', GeneralStatus::Active->value)
+            ->orderBy('team_id')
+            ->orderBy('course_id')
+            ->pluck('course_id')
+            ->map(fn ($id) => (int) $id);
     }
 
     /**
@@ -114,15 +159,10 @@ class StoreProductService
      */
     private function resolveCourseId(array $teamIds): ?int
     {
-        $courseId = TeamCourse::query()
-            ->whereIn('team_id', $teamIds)
-            ->where('status', GeneralStatus::Active->value)
-            ->orderBy('team_id')
-            ->orderBy('course_id')
-            ->value('course_id');
+        $courseId = $this->activeCourseIds($teamIds)->first();
 
         if ($courseId) {
-            return (int) $courseId;
+            return $courseId;
         }
 
         $hasRobot = $teamIds !== [] && DB::table('robot_team')->whereIn('team_id', $teamIds)->exists();

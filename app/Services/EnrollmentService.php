@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Grants course access after a confirmed payment.
  *
- * Flow: StoreProduct -> associated Teams -> team_courses + team_users.
+ * Flow: StoreProduct -> associated Teams -> team_users. A purchase never changes
+ * which courses a team has: that is managed only on the team itself.
  */
 class EnrollmentService
 {
@@ -59,38 +60,13 @@ class EnrollmentService
         string $sourceType = AccessGrantSource::Manual->value,
         int $sourceId = 0,
     ): void {
-        $storeProduct->loadMissing('teams');
-
-        $grantedAt ??= now();
-
-        foreach ($storeProduct->teams as $team) {
-            if ($team->pivot->status !== GeneralStatus::Active->value) {
-                continue;
-            }
-
-            if ($team->status !== GeneralStatus::Active->value) {
-                continue;
-            }
-
-            if (! $storeProduct->course_id) {
-                continue; // produto só de ferramenta: não há curso para ligar à turma
-            }
-
-            $team->courses()->syncWithoutDetaching([
-                $storeProduct->course_id => [
-                    'company_id' => $team->company_id,
-                    'status' => GeneralStatus::Active->value,
-                ],
-            ]);
-        }
-
         $this->accessGrants->grantForProduct(
             companyId: (int) $storeProduct->company_id,
             userId: $userId,
             product: $storeProduct,
             sourceType: $sourceType,
             sourceId: $sourceId,
-            startsAt: $grantedAt,
+            startsAt: $grantedAt ?? now(),
         );
 
         $this->audit->log(

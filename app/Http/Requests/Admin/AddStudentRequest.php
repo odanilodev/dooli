@@ -2,12 +2,13 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Http\Requests\Admin\Concerns\ExpiresAtEndOfDay;
 use App\Http\Requests\Concerns\ScopedExists;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AddStudentRequest extends FormRequest
 {
-    use ScopedExists;
+    use ExpiresAtEndOfDay, ScopedExists;
 
     public function authorize(): bool
     {
