@@ -127,17 +127,17 @@
       <div class="dash-grid dash-grid-3">
         <section class="dash-panel">
           <div class="dash-panel-head">
-            <h2 class="section-title">Cursos mais vendidos</h2>
+            <h2 class="section-title">Produtos mais vendidos</h2>
           </div>
-          <ul v-if="data.top_courses.length" class="dash-list">
-            <li v-for="(course, index) in data.top_courses" :key="course.id" class="dash-row">
+          <ul v-if="data.top_products.length" class="dash-list">
+            <li v-for="(product, index) in data.top_products" :key="product.id" class="dash-row">
               <span class="dash-rank">{{ index + 1 }}</span>
-              <span class="dash-thumb" :style="thumbStyle(course.image)"></span>
+              <span class="dash-thumb" :style="thumbStyle(product.image)"></span>
               <span class="dash-main">
-                <span class="dash-name">{{ course.name }}</span>
-                <span class="dash-sub">{{ course.sales }} venda(s)</span>
+                <span class="dash-name">{{ product.name }}</span>
+                <span class="dash-sub">{{ product.sales }} venda(s)</span>
               </span>
-              <span class="dash-value">{{ formatMoney(course.revenue) }}</span>
+              <span class="dash-value">{{ formatMoney(product.revenue) }}</span>
             </li>
           </ul>
           <p v-else class="dash-empty">Nenhuma venda registrada.</p>

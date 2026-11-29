@@ -14,6 +14,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Rating;
 use App\Models\Refund;
+use App\Models\StoreProduct;
 use App\Models\Team;
 use App\Models\TeamCourse;
 use App\Models\User;
@@ -80,7 +81,7 @@ class DashboardService
             'kpis' => $this->kpis($start, $end, $revenue, $ordersPaid, $ordersTotal),
             'revenue_series' => $this->revenueSeries($viewer, $granularity, $start, $end, $payments, $refunds, $ordersForSeries),
             'order_status' => $this->orderStatus($viewer, $start, $end),
-            'top_courses' => $this->topCourses($viewer, $start, $end),
+            'top_products' => $this->topProducts($viewer, $start, $end),
             'top_buyers' => $this->topBuyers($viewer, $start, $end),
             'recent_orders' => $this->recentOrders($viewer, $start, $end),
             'recent_students' => $this->recentStudents($start, $end),
@@ -203,40 +204,43 @@ class DashboardService
     }
 
     /**
+     * Ranking by sold product. A product can release several courses through its
+     * teams, so a sale cannot be attributed to a single course.
+     *
      * @return array<int, array<string, mixed>>
      */
-    private function topCourses(User $viewer, ?Carbon $from, ?Carbon $to): array
+    private function topProducts(User $viewer, ?Carbon $from, ?Carbon $to): array
     {
         $rows = $this->applyRange(
             SalesVisibility::apply(OrderItem::query(), $viewer, 'orders.seller_id')
                 ->join('orders', 'orders.id', '=', 'order_items.order_id')
-                ->join('store_products', 'store_products.id', '=', 'order_items.store_product_id')
-                ->where('orders.status', OrderStatus::Paid->value)
-                ->whereNotNull('store_products.course_id'),
+                ->where('orders.status', OrderStatus::Paid->value),
             'orders.created_at',
             $from,
             $to,
         )
-            ->groupBy('store_products.course_id')
+            ->groupBy('order_items.store_product_id')
             ->orderByDesc('sales')
+            ->orderByDesc('revenue')
             ->limit(5)
             ->get([
-                'store_products.course_id as course_id',
+                'order_items.store_product_id as store_product_id',
                 DB::raw('SUM(order_items.quantity) as sales'),
                 DB::raw('SUM(order_items.total) as revenue'),
             ]);
 
-        $courses = Course::query()
-            ->whereIn('id', $rows->pluck('course_id'))
-            ->get(['id', 'name', 'image'])
+        // Produtos excluídos continuam no ranking: a venda aconteceu.
+        $products = StoreProduct::withTrashed()
+            ->whereIn('id', $rows->pluck('store_product_id'))
+            ->get(['id', 'title', 'image'])
             ->keyBy('id');
 
         return $rows
-            ->filter(fn ($row) => $courses->has($row->course_id))
+            ->filter(fn ($row) => $products->has($row->store_product_id))
             ->map(fn ($row) => [
-                'id' => (int) $row->course_id,
-                'name' => $courses[$row->course_id]->name,
-                'image' => $courses[$row->course_id]->imageUrl(),
+                'id' => (int) $row->store_product_id,
+                'name' => $products[$row->store_product_id]->title,
+                'image' => $products[$row->store_product_id]->imageUrl(),
                 'sales' => (int) $row->sales,
                 'revenue' => round((float) $row->revenue, 2),
             ])
