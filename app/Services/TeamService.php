@@ -345,7 +345,13 @@ class TeamService
 
         $this->accessGrants->syncTeamMembership((int) $team->company_id, (int) $team->id, $userId);
 
-        $this->audit->log('team', 'update_student', 'team', "Vínculo do aluno {$userId} atualizado na turma {$team->name}");
+        // Sem acesso vigente (data passada ou vínculo inativo) a sincronização grava o
+        // momento atual; aqui vale a data que o admin escolheu.
+        if ($expires !== null) {
+            $team->users()->updateExistingPivot($userId, ['expired_at' => $expires]);
+        }
+
+        $this->audit->log('team', 'update_student', 'team',"Vínculo do aluno {$userId} atualizado na turma {$team->name}");
     }
 
     public function students(Team $team, array $filters, int $perPage = 10): LengthAwarePaginator

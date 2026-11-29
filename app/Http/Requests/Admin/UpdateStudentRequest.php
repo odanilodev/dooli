@@ -3,11 +3,14 @@
 namespace App\Http\Requests\Admin;
 
 use App\Enums\GeneralStatus;
+use App\Http\Requests\Admin\Concerns\ExpiresAtEndOfDay;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class UpdateStudentRequest extends FormRequest
 {
+    use ExpiresAtEndOfDay;
+
     public function authorize(): bool
     {
         return true;

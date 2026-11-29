@@ -51,6 +51,10 @@ export function formatDateTime(value) {
   return date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+export function toDateInput(value) {
+  return toDateTimeInput(value).slice(0, 10);
+}
+
 export function toDateTimeInput(value) {
   if (!value) {
     return '';

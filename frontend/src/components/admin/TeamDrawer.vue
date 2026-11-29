@@ -84,7 +84,7 @@
                   <div class="td-editor-fields">
                     <div class="form-group">
                       <label :for="`te-exp-${s.id}`">Expira em</label>
-                      <input :id="`te-exp-${s.id}`" class="form-control" type="datetime-local" v-model="editExpiry">
+                      <input :id="`te-exp-${s.id}`" class="form-control" type="date" v-model="editExpiry">
                     </div>
                     <div class="form-group">
                       <label :for="`te-st-${s.id}`">Vínculo na turma</label>
@@ -94,7 +94,7 @@
                       </select>
                     </div>
                   </div>
-                  <p class="form-hint">Deixe a data vazia para não expirar.</p>
+                  <p class="form-hint">O acesso vale até o fim do dia escolhido. Deixe a data vazia para não expirar.</p>
                   <div class="td-editor-actions">
                     <button type="button" class="btn btn-danger btn-sm td-editor-remove" :disabled="busyId === `u${s.id}`" @click="removeStudent(s)">Remover da turma</button>
                     <button type="button" class="btn btn-outline btn-sm" @click="cancelEditStudent">Cancelar</button>
@@ -123,7 +123,7 @@
 
           <div class="form-group">
             <label for="td-expiry">Expira em (opcional)</label>
-            <input id="td-expiry" class="form-control" type="datetime-local" v-model="studentExpiry">
+            <input id="td-expiry" class="form-control" type="date" v-model="studentExpiry">
           </div>
 
           <p v-if="searchingStudents" class="form-hint">Buscando...</p>
@@ -343,7 +343,7 @@ import { api } from '../../api/http';
 import SearchSelect from './SearchSelect.vue';
 import { useToast } from '../../composables/useToast';
 import { teamStatusLabel } from '../../utils/adminLabels';
-import { formatDateTime, toDateTimeInput } from '../../utils/format';
+import { formatDate, formatDateTime, toDateInput, toDateTimeInput } from '../../utils/format';
 
 const props = defineProps({
   team: { type: Object, required: true },
@@ -541,7 +541,18 @@ function expiryLabel(student) {
     return 'Sem expiração';
   }
 
-  return `${isExpired(student) ? 'Expirou' : 'Expira'} em ${formatDateTime(student.expired_at)}`;
+  return `${isExpired(student) ? 'Expirou' : 'Expira'} em ${formatDate(student.expired_at)}`;
+}
+
+// Uma data digitada pela metade chega vazia no v-model e apagaria a expiração.
+function hasIncompleteDate(inputId) {
+  if (!document.getElementById(inputId)?.validity.badInput) {
+    return false;
+  }
+
+  toast.error('Complete a data de expiração ou deixe o campo vazio.');
+
+  return true;
 }
 
 async function toggleEditStudent(student, event) {
@@ -553,7 +564,7 @@ async function toggleEditStudent(student, event) {
   const row = event.currentTarget.parentElement;
 
   editingStudentId.value = student.id;
-  editExpiry.value = toDateTimeInput(student.expired_at);
+  editExpiry.value = toDateInput(student.expired_at);
   editStatus.value = student.status ?? 'active';
 
   await nextTick();
@@ -566,6 +577,10 @@ function cancelEditStudent() {
 }
 
 async function saveStudent(student) {
+  if (hasIncompleteDate(`te-exp-${student.id}`)) {
+    return;
+  }
+
   busyId.value = `s${student.id}`;
 
   try {
@@ -928,6 +943,10 @@ async function saveDetails() {
 }
 
 async function addStudent(student) {
+  if (hasIncompleteDate('td-expiry')) {
+    return;
+  }
+
   busyId.value = `a${student.id}`;
 
   try {
