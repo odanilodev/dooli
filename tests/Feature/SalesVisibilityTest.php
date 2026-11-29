@@ -167,6 +167,59 @@ class SalesVisibilityTest extends TestCase
             ->assertJsonPath('data.0.id', $this->ownOrder->id);
     }
 
+    public function test_list_totals_and_export_can_be_filtered_by_product(): void
+    {
+        $token = $this->apiLogin($this->admin);
+        $other = StoreProduct::factory()->create(['company_id' => $this->company->id]);
+        $this->otherOrder->items()->update(['store_product_id' => $other->id]);
+        $query = "store_product_id={$other->id}";
+
+        $this->withToken($token)->getJson("/api/v1/admin/orders?{$query}")
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $this->otherOrder->id);
+
+        $this->withToken($token)->getJson("/api/v1/admin/orders/summary?{$query}")
+            ->assertOk()
+            ->assertJsonPath('data.paid_orders', 1)
+            ->assertJsonPath('data.revenue', 250)
+            ->assertJsonPath('data.refunded', 50);
+
+        $this->assertSame([$this->otherOrder->id], $this->exportedOrderIds($token, $query));
+
+        // O filtro não amplia o escopo do vendedor.
+        $this->withToken($this->apiLogin($this->sellerUser))
+            ->getJson("/api/v1/admin/orders?{$query}")
+            ->assertOk()
+            ->assertJsonPath('meta.total', 0);
+    }
+
+    public function test_product_filter_options_come_from_the_visible_sales(): void
+    {
+        $this->product->update(['title' => 'B - vendido']);
+        $deleted = StoreProduct::factory()->create(['company_id' => $this->company->id, 'title' => 'A - excluído']);
+        StoreProduct::factory()->create(['company_id' => $this->company->id, 'title' => 'C - sem venda']);
+        $this->otherOrder->items()->update(['store_product_id' => $deleted->id]);
+        $deleted->delete();
+
+        $this->withToken($this->apiLogin($this->admin))
+            ->getJson('/api/v1/admin/orders/products')
+            ->assertOk()
+            ->assertExactJson(['success' => true, 'data' => [
+                ['id' => $deleted->id, 'title' => 'A - excluído', 'deleted' => true],
+                ['id' => $this->product->id, 'title' => 'B - vendido', 'deleted' => false],
+            ]]);
+
+        $this->withToken($this->apiLogin($this->sellerUser))
+            ->getJson('/api/v1/admin/orders/products')
+            ->assertOk()
+            ->assertJsonPath('data.*.id', [$this->product->id]);
+
+        $this->withToken($this->apiLogin($this->student))
+            ->getJson('/api/v1/admin/orders/products')
+            ->assertForbidden();
+    }
+
     public function test_seller_opens_only_their_own_orders_by_id(): void
     {
         $token = $this->apiLogin($this->sellerUser);

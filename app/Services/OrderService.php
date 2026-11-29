@@ -61,6 +61,14 @@ class OrderService
         return $this->orders->filtered($filters);
     }
 
+    /**
+     * @return Collection<int, StoreProduct>
+     */
+    public function soldProducts(User $viewer): Collection
+    {
+        return $this->orders->soldProducts($viewer);
+    }
+
     public function find(int $id): Order
     {
         return $this->orders->findWithRelations($id);

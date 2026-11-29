@@ -32,6 +32,13 @@
         <option value="refunded">Estornado</option>
       </select>
       <SearchSelect
+        v-model="filters.store_product_id"
+        :options="productOptions"
+        allow-clear
+        clear-label="Todos os produtos"
+        placeholder="Todos os produtos"
+      />
+      <SearchSelect
         v-if="seesAllSales"
         v-model="filters.seller_id"
         :options="sellerOptions"
@@ -74,6 +81,7 @@
             <td class="admin-muted">
               <template v-if="order.items?.length">
                 {{ order.items[0].product_title || order.items[0].store_product?.title || 'Produto' }}
+                <span v-if="currentTitle(order.items[0])" class="admin-sub">Nome atual: {{ currentTitle(order.items[0]) }}</span>
                 <span v-if="order.items.length > 1" class="admin-sub">+{{ order.items.length - 1 }} item(ns)</span>
               </template>
               <span v-else>—</span>
@@ -144,9 +152,11 @@ const drawerOpen = ref(false);
 const selectedOrderId = ref(null);
 const sellerOptions = ref([]);
 const sellersLoading = ref(false);
+const productOptions = ref([]);
 const filters = reactive({
   search: route.query.search ? String(route.query.search) : '',
   status: route.query.status ? String(route.query.status) : 'paid',
+  store_product_id: route.query.store_product_id ? String(route.query.store_product_id) : '',
   seller_id: route.query.seller_id ? String(route.query.seller_id) : '',
   source: route.query.source ? String(route.query.source) : '',
   date_from: route.query.date_from ? String(route.query.date_from) : '',
@@ -155,6 +165,7 @@ const filters = reactive({
 
 const hasFilters = computed(() => Boolean(
   filters.search
+  || filters.store_product_id
   || filters.seller_id
   || filters.source
   || filters.date_from
@@ -169,8 +180,29 @@ onMounted(() => {
     filters.seller_id = '';
   }
 
+  loadProducts();
   load();
 });
+
+async function loadProducts() {
+  try {
+    const { data } = await api.get('/admin/orders/products');
+    productOptions.value = (data.data ?? []).map((product) => ({
+      value: product.id,
+      label: product.title,
+      sub: product.deleted ? `Excluído · #${product.id}` : '',
+    }));
+  } catch (e) {
+    toast.error(e?.message || 'Não foi possível carregar os produtos.');
+  }
+}
+
+// O pedido guarda o nome da época da compra; o filtro usa o nome de hoje.
+function currentTitle(item) {
+  const title = item.store_product?.title;
+
+  return title && title !== item.product_title ? title : '';
+}
 
 async function loadSellers(search = '') {
   sellersLoading.value = true;
@@ -194,6 +226,7 @@ async function loadSellers(search = '') {
 function summaryParams() {
   return {
     search: filters.search || undefined,
+    store_product_id: filters.store_product_id || undefined,
     seller_id: filters.seller_id || undefined,
     source: filters.source || undefined,
     date_from: filters.date_from || undefined,
@@ -246,6 +279,7 @@ function go(page) {
 function clearFilters() {
   filters.search = '';
   filters.status = 'paid';
+  filters.store_product_id = '';
   filters.seller_id = '';
   filters.source = '';
   filters.date_from = '';
