@@ -46,13 +46,16 @@ class StudentRobotTest extends TestCase
 
         $asset = MarketAsset::query()->create(['market' => 'b3', 'symbol' => 'PETR4']);
 
-        // Dia 1: compra a 2% dispara (entrada 29.40, mínima 28.50), fecha em 30.50 => ganho.
-        // Dia 2: mínima 29.90 não alcança a entrada 29.40 => não dispara.
-        // Dia 3: entrada 30.38, mínima 30.10, fecha em 30.00 => perda.
+        // A entrada é o fechamento do dia anterior * (1 - 2%).
+        // Dia 0 (fora do período): só fornece o fechamento 30.00 de referência.
+        // Dia 1: entrada 29.40, mínima 28.50 dispara, fecha em 30.50 => ganho.
+        // Dia 2: fechamento anterior 30.50 => entrada 29.89; mínima 29.90 não alcança => não dispara.
+        // Dia 3: fechamento anterior 30.20 => entrada 29.596; mínima 29.50 dispara, fecha em 29.00 => perda.
         foreach ([
+            ['2026-09-30', 30, 30.5, 29.8, 30.0],
             ['2026-10-01', 30, 31, 28.5, 30.5],
             ['2026-10-02', 30, 30.4, 29.9, 30.2],
-            ['2026-10-05', 31, 31.2, 30.1, 30.0],
+            ['2026-10-05', 31, 31.2, 29.5, 29.0],
         ] as [$date, $open, $high, $low, $close]) {
             MarketCandle::query()->create([
                 'market_asset_id' => $asset->id,
@@ -99,7 +102,7 @@ class StudentRobotTest extends TestCase
             ->json('data.options.markets.b3');
 
         // O SQLite dos testes devolve datetime; no MySQL a coluna `date` vem sem hora.
-        $this->assertSame('2026-10-01', substr($b3['from'], 0, 10));
+        $this->assertSame('2026-09-30', substr($b3['from'], 0, 10));
         $this->assertSame('2026-10-05', substr($b3['to'], 0, 10));
     }
 
@@ -113,8 +116,8 @@ class StudentRobotTest extends TestCase
             ->assertJsonPath('data.rows.0.gains', 1)
             ->assertJsonPath('data.rows.0.losses', 1)
             ->assertJsonPath('data.rows.0.avg_volume', 1000)
-            // Volume financeiro = volume * fechamento: (1000*30.5 + 1000*30.0) / 2.
-            ->assertJsonPath('data.rows.0.avg_financial_volume', 30250)
+            // Volume financeiro = volume * fechamento: (1000*30.5 + 1000*29.0) / 2.
+            ->assertJsonPath('data.rows.0.avg_financial_volume', 29750)
             ->assertJsonPath('data.summary.total_trades', 2);
     }
 
@@ -122,8 +125,13 @@ class StudentRobotTest extends TestCase
     {
         $asset = MarketAsset::query()->create(['market' => 'crypto', 'symbol' => 'BTCUSDT']);
 
-        // Compra a 2% dispara (entrada 98, mínima 95). Estimativa seria 2 * 100 = 200;
-        // o volume financeiro nativo da fonte (180) é o que vale.
+        // Compra a 2% do fechamento anterior (100) dispara (entrada 98, mínima 95). Estimativa seria
+        // 2 * 100 = 200; o volume financeiro nativo da fonte (180) é o que vale.
+        MarketCandle::query()->create([
+            'market_asset_id' => $asset->id, 'date' => '2026-09-30',
+            'open' => 100, 'high' => 101, 'low' => 99, 'close' => 100,
+            'volume' => 2, 'quote_volume' => 150,
+        ]);
         MarketCandle::query()->create([
             'market_asset_id' => $asset->id, 'date' => '2026-10-01',
             'open' => 100, 'high' => 101, 'low' => 95, 'close' => 100,
@@ -153,6 +161,88 @@ class StudentRobotTest extends TestCase
         $this->assertSame('2026-10-01', substr($response->json('data.trades.0.date'), 0, 10));
         $this->assertEqualsWithDelta(3.7415, (float) $response->json('data.trades.0.result'), 0.0001);
         $this->assertEqualsWithDelta(30500, (float) $response->json('data.trades.0.financial_volume'), 0.01);
+    }
+
+    /** @param  array<int, array{0: string, 1: float, 2: float, 3: float, 4: float}>  $candles [date, open, high, low, close] */
+    private function seedAsset(string $symbol, array $candles, string $market = 'b3'): void
+    {
+        $asset = MarketAsset::query()->create(['market' => $market, 'symbol' => $symbol]);
+
+        foreach ($candles as [$date, $open, $high, $low, $close]) {
+            MarketCandle::query()->create([
+                'market_asset_id' => $asset->id, 'date' => $date,
+                'open' => $open, 'high' => $high, 'low' => $low, 'close' => $close, 'volume' => 1000,
+            ]);
+        }
+    }
+
+    private function detailTrades(string $symbol, array $override = []): array
+    {
+        return $this->withToken($this->apiLogin($this->student))
+            ->postJson('/api/v1/me/robots/delta-screener/detail', $this->params(['symbol' => $symbol] + $override))
+            ->assertOk()
+            ->json('data.trades');
+    }
+
+    public function test_buy_gap_below_target_enters_at_the_open(): void
+    {
+        // Fechamento anterior 100, alvo 98, mas abre a 95: a compra executa na abertura.
+        $this->seedAsset('VALE3', [
+            ['2026-09-30', 100, 101, 99, 100],
+            ['2026-10-01', 95, 96, 94, 97],
+        ]);
+
+        $trades = $this->detailTrades('VALE3');
+
+        $this->assertCount(1, $trades);
+        $this->assertEqualsWithDelta(100, (float) $trades[0]['prev_close'], 0.0001);
+        $this->assertEqualsWithDelta(95, (float) $trades[0]['entry_price'], 0.0001);
+        $this->assertEqualsWithDelta(2.1053, (float) $trades[0]['result'], 0.0001);
+    }
+
+    public function test_sell_uses_previous_close_and_gap_up_enters_at_the_open(): void
+    {
+        $this->seedAsset('ITUB4', [
+            ['2026-09-30', 100, 101, 99, 100],
+            ['2026-10-01', 100, 103, 99, 101],   // alvo 102, máxima 103 => entra a 102
+            ['2026-10-02', 104, 105, 100, 100],  // fech. ant. 101, alvo 103,02; abre a 104 => entra a 104
+        ]);
+
+        $trades = $this->detailTrades('ITUB4', ['side' => 'sell']);
+
+        $this->assertCount(2, $trades);
+        $this->assertEqualsWithDelta(102, (float) $trades[0]['entry_price'], 0.0001);
+        $this->assertEqualsWithDelta(0.9804, (float) $trades[0]['result'], 0.0001);
+        $this->assertEqualsWithDelta(104, (float) $trades[1]['entry_price'], 0.0001);
+        $this->assertEqualsWithDelta(3.8462, (float) $trades[1]['result'], 0.0001);
+    }
+
+    public function test_first_candle_without_previous_close_does_not_trigger(): void
+    {
+        $this->seedAsset('RENT3', [['2026-10-01', 100, 101, 50, 60]]);
+
+        $this->assertSame([], $this->detailTrades('RENT3'));
+    }
+
+    public function test_day_after_a_known_data_gap_does_not_trigger(): void
+    {
+        // 26/10/2026 (B3) está em market.known_gaps: o fechamento de 23/10 não serve de referência.
+        $this->seedAsset('WEGE3', [
+            ['2026-10-23', 100, 101, 99, 100],
+            ['2026-10-27', 100, 101, 90, 95],
+        ]);
+
+        $this->assertSame([], $this->detailTrades('WEGE3'));
+    }
+
+    public function test_gap_larger_than_the_market_limit_does_not_trigger(): void
+    {
+        $this->seedAsset('SUZB3', [
+            ['2026-10-01', 100, 101, 99, 100],
+            ['2026-10-09', 100, 101, 90, 95], // 8 dias depois (limite da B3: 5)
+        ]);
+
+        $this->assertSame([], $this->detailTrades('SUZB3'));
     }
 
     public function test_run_validates_parameters(): void
