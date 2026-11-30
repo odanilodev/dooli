@@ -190,10 +190,11 @@
                   <p class="muted" v-if="detailLoading">Carregando operações...</p>
                   <div class="detail-scroll" v-else>
                     <table class="mini">
-                      <thead><tr><th>Data</th><th>Abertura</th><th>Entrada</th><th>Fechamento</th><th>Volume</th><th>Vol. financeiro</th><th>Resultado</th></tr></thead>
+                      <thead><tr><th>Data</th><th>Fech. anterior</th><th>Abertura</th><th>Entrada</th><th>Fechamento</th><th>Volume</th><th>Vol. financeiro</th><th>Resultado</th></tr></thead>
                       <tbody>
                         <tr v-for="t in detail" :key="t.date">
                           <td>{{ fmtDate(t.date) }}</td>
+                          <td>{{ price(t.prev_close) }}</td>
                           <td>{{ price(t.open) }}</td>
                           <td>{{ price(t.entry_price) }}</td>
                           <td>{{ price(t.close) }}</td>

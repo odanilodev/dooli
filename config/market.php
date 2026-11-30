@@ -21,6 +21,11 @@ return [
     'markets' => [
         'b3' => [
             'label' => 'B3',
+            // Maior intervalo (em dias corridos) aceito entre um candle e o anterior: acima disso o
+            // fechamento anterior é velho demais e o dia não entra no DeltaStats.
+            'max_gap_days' => 5,
+            // Dias úteis sem dados (apagados). O 1º candle depois deles não tem fechamento anterior confiável.
+            'known_gaps' => ['2026-10-26'],
             'symbols' => [
                 'AALR3', 'ABCB4', 'ABEV3', 'AERI3', 'AGRO3', 'ALOS3', 'ALPA4', 'ALUP11',
                 'AMBP3', 'ANIM3', 'ARML3', 'ASAI3', 'AURE3', 'B3SA3',
@@ -49,6 +54,7 @@ return [
         ],
         'us' => [
             'label' => 'EUA',
+            'max_gap_days' => 5,
             'symbols' => [
                 // Big techs
                 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA', 'NFLX', 'AMD', 'INTC',
@@ -66,6 +72,7 @@ return [
         ],
         'crypto' => [
             'label' => 'Cripto',
+            'max_gap_days' => 1, // opera todo dia
             'symbols' => [
                 'BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT',
                 'ADAUSDT', 'DOGEUSDT', 'AVAXUSDT', 'LINKUSDT', 'LTCUSDT',

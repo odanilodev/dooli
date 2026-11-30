@@ -10,9 +10,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Screening estatístico de setup de entrada por limiar fixo (origem: DeltaStats).
  *
- * Regra (por dia): entrada = abertura * (1 - limiar) na compra, abertura * (1 + limiar)
- * na venda. O trade dispara se a mínima/máxima do dia tocar o preço de entrada; a saída
- * é sempre o fechamento. Ferramenta de triagem: sem custos, slippage ou liquidez, e cada
+ * Regra (por dia): preço-alvo = fechamento do pregão anterior * (1 - limiar) na compra, ou
+ * * (1 + limiar) na venda. O trade dispara se a mínima/máxima do dia tocar o alvo (se o ativo
+ * abrir além do alvo, entra na abertura); a saída é sempre o fechamento. Ferramenta de triagem: sem custos, slippage ou liquidez, e cada
  * dia é independente.
  */
 class DeltaScreenerRobot implements RobotContract
@@ -73,20 +73,19 @@ class DeltaScreenerRobot implements RobotContract
 
     public function run(array $params): array
     {
-        [$entry, $triggered, $result] = $this->expressions($params['side'] === 'buy');
-        $b = $this->bindings($params);
+        [$entry, $triggered, $result] = $this->expressions($params);
 
-        $rows = $this->triggeredCandles($params, $triggered, $b(1))
+        $rows = $this->triggeredCandles($params, $triggered)
             ->selectRaw('a.symbol, a.name, COUNT(*) as total_trades')
-            ->selectRaw("SUM(CASE WHEN ({$result}) > 0 THEN 1 ELSE 0 END) as gains", $b(2))
-            ->selectRaw("SUM(CASE WHEN ({$result}) <= 0 THEN 1 ELSE 0 END) as losses", $b(2))
-            ->selectRaw("ROUND(SUM({$result}), 4) as net_result", $b(2))
-            ->selectRaw("ROUND(AVG({$result}), 4) as avg_result", $b(2))
-            ->selectRaw("ROUND(MAX({$result}), 4) as best_trade", $b(2))
-            ->selectRaw("ROUND(MIN({$result}), 4) as worst_trade", $b(2))
+            ->selectRaw("SUM(CASE WHEN ({$result}) > 0 THEN 1 ELSE 0 END) as gains")
+            ->selectRaw("SUM(CASE WHEN ({$result}) <= 0 THEN 1 ELSE 0 END) as losses")
+            ->selectRaw("ROUND(SUM({$result}), 4) as net_result")
+            ->selectRaw("ROUND(AVG({$result}), 4) as avg_result")
+            ->selectRaw("ROUND(MAX({$result}), 4) as best_trade")
+            ->selectRaw("ROUND(MIN({$result}), 4) as worst_trade")
             ->selectRaw('ROUND(AVG(c.volume), 0) as avg_volume')
             ->selectRaw('ROUND(AVG('.self::FINANCIAL_VOLUME.'), 2) as avg_financial_volume')
-            ->selectRaw("ROUND(SUM(CASE WHEN ({$result}) > 0 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) as win_rate", $b(2))
+            ->selectRaw("ROUND(SUM(CASE WHEN ({$result}) > 0 THEN 1 ELSE 0 END) / COUNT(*) * 100, 2) as win_rate")
             ->groupBy('a.id', 'a.symbol', 'a.name')
             ->orderByDesc('net_result')
             ->limit(500)
@@ -106,15 +105,15 @@ class DeltaScreenerRobot implements RobotContract
 
     public function detail(array $params, string $symbol): array
     {
-        [$entry, $triggered, $result] = $this->expressions($params['side'] === 'buy');
-        $b = $this->bindings($params);
+        [$entry, $triggered, $result] = $this->expressions($params);
 
-        $trades = $this->triggeredCandles($params, $triggered, $b(1))
+        $trades = $this->triggeredCandles($params, $triggered)
             ->where('a.symbol', $symbol)
             ->selectRaw('c.date, c.open, c.low, c.high, c.close, c.volume')
             ->selectRaw('ROUND('.self::FINANCIAL_VOLUME.', 2) as financial_volume')
-            ->selectRaw("ROUND({$entry}, 6) as entry_price", $b(1))
-            ->selectRaw("ROUND({$result}, 4) as result", $b(2))
+            ->selectRaw('pv.prev_close as prev_close')
+            ->selectRaw("ROUND({$entry}, 6) as entry_price")
+            ->selectRaw("ROUND({$result}, 4) as result")
             ->orderBy('c.date')
             ->get();
 
@@ -160,14 +159,38 @@ class DeltaScreenerRobot implements RobotContract
         return $rules;
     }
 
-    /** Candles that touched the entry price, within market/period (and optional symbols). */
-    private function triggeredCandles(array $params, string $triggered, array $triggeredBindings): Builder
+    /**
+     * Candles that touched the entry price, within market/period (and optional symbols).
+     *
+     * O fechamento anterior vem de LAG() num derived table (calculado uma vez por candle, com
+     * histórico anterior ao início do período). Ficam de fora os dias sem pregão anterior, os
+     * que vêm depois de um buraco conhecido nos dados e os com lacuna acima de `max_gap_days`.
+     */
+    private function triggeredCandles(array $params, string $triggered): Builder
     {
+        $market = $params['market'];
+
+        $prev = DB::table('market_candles as k')
+            ->join('market_assets as m', 'm.id', '=', 'k.market_asset_id')
+            ->where('m.market', $market)
+            ->select('k.id')
+            ->selectRaw('LAG(k.close) OVER (PARTITION BY k.market_asset_id ORDER BY k.date) as prev_close')
+            ->selectRaw('LAG(k.date) OVER (PARTITION BY k.market_asset_id ORDER BY k.date) as prev_date');
+
         $query = DB::table('market_candles as c')
             ->join('market_assets as a', 'a.id', '=', 'c.market_asset_id')
-            ->where('a.market', $params['market'])
+            ->joinSub($prev, 'pv', 'pv.id', '=', 'c.id')
+            ->where('a.market', $market)
             ->whereBetween('c.date', [$params['start_date'], $params['end_date']])
-            ->whereRaw($triggered, $triggeredBindings);
+            ->whereNotNull('pv.prev_close')
+            ->whereRaw($triggered);
+
+        $maxGap = (int) config("market.markets.{$market}.max_gap_days", 5);
+        $query->whereRaw('pv.prev_date >= '.$this->minusDays($maxGap));
+
+        foreach (config("market.markets.{$market}.known_gaps", []) as $gapDate) {
+            $query->whereRaw('NOT (c.date > ? AND pv.prev_date < ?)', [$gapDate, $gapDate]);
+        }
 
         if (! empty($params['symbols'])) {
             $query->whereIn('a.symbol', $params['symbols']);
@@ -176,25 +199,36 @@ class DeltaScreenerRobot implements RobotContract
         return $query;
     }
 
-    /** @return array{0: string, 1: string, 2: string} entry price, trigger condition and % result SQL */
-    private function expressions(bool $isBuy): array
+    private function minusDays(int $days): string
     {
-        $entry = $isBuy ? 'c.open * (1 - ?)' : 'c.open * (1 + ?)';
+        return DB::getDriverName() === 'sqlite'
+            ? "date(c.date, '-{$days} days')"
+            : "DATE_SUB(c.date, INTERVAL {$days} DAY)";
+    }
+
+    /**
+     * Entrada = fechamento anterior -/+ limiar (preço-alvo). Se o ativo já abre além do alvo
+     * (gap), a ordem executa na abertura, que é o preço real.
+     *
+     * @return array{0: string, 1: string, 2: string} entry price, trigger condition and % result SQL
+     */
+    private function expressions(array $params): array
+    {
+        $isBuy = $params['side'] === 'buy';
+        // Limiar já validado como numérico; vira literal para não depender da ordem de bindings.
+        $threshold = sprintf('%.10F', (float) $params['threshold'] / 100);
+
+        $target = $isBuy ? "(pv.prev_close * (1 - {$threshold}))" : "(pv.prev_close * (1 + {$threshold}))";
+        $entry = $isBuy
+            ? "(CASE WHEN c.open < {$target} THEN c.open ELSE {$target} END)"
+            : "(CASE WHEN c.open > {$target} THEN c.open ELSE {$target} END)";
 
         return [
             $entry,
-            $isBuy ? "c.low <= {$entry}" : "c.high >= {$entry}",
+            $isBuy ? "c.low <= {$target}" : "c.high >= {$target}",
             $isBuy
-                ? "(c.close - ({$entry})) / ({$entry}) * 100"
-                : "(({$entry}) - c.close) / ({$entry}) * 100",
+                ? "(c.close - {$entry}) * 100.0 / {$entry}"
+                : "({$entry} - c.close) * 100.0 / {$entry}",
         ];
-    }
-
-    /** Each occurrence of the entry expression consumes one `?` binding. */
-    private function bindings(array $params): \Closure
-    {
-        $threshold = (float) $params['threshold'] / 100;
-
-        return fn (int $times) => array_fill(0, $times, $threshold);
     }
 }
