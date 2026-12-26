@@ -29,7 +29,7 @@
       <h1>Finalizar compra</h1>
     </header>
 
-    <section v-if="product && !pix" class="checkout-shell">
+    <section v-if="product && !pix" class="checkout-shell" :inert="cardSubmitting || submitting">
       <div class="checkout-main">
         <div class="checkout-steps" aria-label="Etapas do checkout">
           <span class="checkout-step done"><b>1</b> Produto</span>
@@ -207,6 +207,17 @@
           <div v-if="useCardBrick" class="card-brick-wrap">
             <p v-if="brickLoading" class="summary-note">Carregando formulário do cartão...</p>
             <div id="cardPaymentBrick_container"></div>
+            <div class="form-group">
+              <label for="card-installments">Parcelas</label>
+              <select id="card-installments" v-model.number="installments" class="form-control" :disabled="cardSubmitting" @change="installmentsNotice = ''">
+                <option v-for="option in installmentOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <span v-if="installmentsNotice" class="form-hint coupon-error" role="status">{{ installmentsNotice }}</span>
+              <span v-else-if="installmentsEstimated" class="form-hint">As opções podem mudar conforme o cartão informado.</span>
+            </div>
+            <button class="btn btn-primary btn-block checkout-submit" type="button" :disabled="cardSubmitting || brickLoading || installmentsLoading" @click="payWithCard">
+              {{ cardSubmitting ? 'Processando...' : 'Pagar' }}
+            </button>
           </div>
 
 
@@ -383,6 +394,7 @@ import { useToast } from '../composables/useToast';
 import { useTheme } from '../composables/useTheme';
 import { loadMercadoPago } from '../utils/mercadopago';
 import { formatCurrency } from '../utils/format';
+import { fetchInstallments, singleInstallment } from '../utils/installments';
 import { isValidCpf } from '../utils/cpf';
 
 const route = useRoute();
@@ -421,6 +433,7 @@ let brickTimer = null;
 // Checkout transparente de cartão (Card Payment Brick do Mercado Pago).
 // Só é usado quando a empresa cadastrou a Public Key; sem ela, mantém o Checkout Pro (redirecionamento).
 const brickLoading = ref(false);
+const cardSubmitting = ref(false);
 let brickController = null;
 
 const productSlug = computed(() => String(route.params.productSlug || ''));
@@ -590,6 +603,62 @@ async function load() {
   }
 }
 
+// Parcelas ficam fora do Brick, que só as mostra depois de identificar o cartão.
+const installments = ref(1);
+const installmentOptions = ref([]);
+const installmentsNotice = ref('');
+const installmentsLoading = ref(false);
+const installmentsEstimated = ref(true); // valores de referência, ainda não os do cartão digitado
+const cardBin = ref('');
+let installmentsSeq = 0;
+
+async function loadInstallments() {
+  installmentsSeq += 1;
+  const seq = installmentsSeq;
+
+  if (!useCardBrick.value) {
+    installmentsLoading.value = false;
+    return;
+  }
+
+  installmentsLoading.value = true;
+
+  const amount = payAmount.value;
+  const query = { publicKey: gateway.value.public_key, amount };
+  let estimated = !cardBin.value;
+  let options;
+
+  try {
+    options = cardBin.value
+      ? await fetchInstallments({ ...query, bin: cardBin.value }).catch(() => {
+        estimated = true;
+
+        return fetchInstallments(query);
+      })
+      : await fetchInstallments(query);
+  } catch (e) {
+    // Sem consulta não dá para informar os juros: oferece só à vista.
+    options = singleInstallment(amount);
+  }
+
+  if (seq !== installmentsSeq) {
+    return;
+  }
+
+  installmentsLoading.value = false;
+  installmentsEstimated.value = estimated;
+  installmentOptions.value = options;
+
+  if (!options.some((option) => option.value === installments.value)) {
+    installmentsNotice.value = `${installments.value}x não está disponível para este pagamento. Escolha novamente.`;
+    installments.value = 1;
+  } else {
+    installmentsNotice.value = '';
+  }
+}
+
+watch([useCardBrick, payAmount, cardBin], loadInstallments);
+
 watch(useCardBrick, async (active) => {
   if (active) {
     await nextTick();
@@ -604,6 +673,8 @@ watch(payAmount, scheduleBrickRemount);
 
 function scheduleBrickRemount() {
   clearTimeout(brickTimer);
+  unmountCardBrick(); // o formulário antigo não pode pagar o valor novo
+  brickLoading.value = true;
   brickTimer = setTimeout(async () => {
     if (useCardBrick.value) {
       await nextTick();
@@ -668,6 +739,7 @@ let brickSeq = 0;
 
 function unmountCardBrick() {
   brickSeq += 1;
+  cardBin.value = '';
 
   if (brickController) {
     try {
@@ -717,6 +789,7 @@ let brickChain = Promise.resolve();
 
 function mountCardBrick() {
   unmountCardBrick();
+  brickLoading.value = true;
   const seq = brickSeq;
 
   brickChain = brickChain.then(() => createBrick(seq));
@@ -748,20 +821,31 @@ async function createBrick(seq) {
       customization: {
         visual: {
           hideFormTitle: true,
+          hidePaymentButton: true, // o botão é da página, para as parcelas ficarem logo antes dele
           style: {
             theme: theme.value === 'dark' ? 'dark' : 'default',
             customVariables: brickCustomVariables(),
           },
         },
-        paymentMethods: { maxInstallments: 12 },
+        // Com uma parcela só o Brick não mostra a própria lista; quem vale é o seletor da página.
+        paymentMethods: { maxInstallments: 1 },
       },
       callbacks: {
         onReady: () => {
-          brickLoading.value = false;
+          if (seq === brickSeq) {
+            brickLoading.value = false;
+          }
         },
-        onSubmit: (formData) => submitCard(formData),
+        onBinChange: (bin) => {
+          if (seq === brickSeq) {
+            cardBin.value = bin || '';
+          }
+        },
         onError: (brickError) => {
-          brickLoading.value = false;
+          if (seq === brickSeq) {
+            brickLoading.value = false;
+          }
+
           // Erros do Mercado Pago (chave, token do cartão, valor) antes só sumiam em silêncio.
           console.error('[Brick] erro do Mercado Pago', brickError);
         },
@@ -806,11 +890,51 @@ async function ensureOrder() {
   return orderId.value;
 }
 
-// Chamado pelo Brick ao clicar em "Pagar". Rejeitar a promise reabilita o formulário para nova tentativa.
-async function submitCard(formData) {
+async function payWithCard() {
+  if (cardSubmitting.value) {
+    return;
+  }
+
+  const controller = brickController;
+
+  if (!controller) {
+    toast.error('O formulário do cartão não carregou. Atualize a página e tente novamente.');
+    return;
+  }
+
+  cardSubmitting.value = true;
+  const chosen = installments.value;
+
+  try {
+    let formData = null;
+
+    try {
+      formData = await controller.getFormData();
+    } catch (e) {
+      console.error('[Brick] dados do cartão não obtidos', e);
+    }
+
+    if (!formData?.token) {
+      toast.error('Confira os dados do cartão.');
+      return;
+    }
+
+    // Só cobra o que o aluno viu ao clicar: se o valor ou as parcelas mudaram, ele confirma de novo.
+    if (controller !== brickController || installmentsLoading.value || installments.value !== chosen) {
+      toast.error('As condições do pagamento mudaram. Confira as parcelas e clique em Pagar novamente.');
+      return;
+    }
+
+    await submitCard(formData, chosen);
+  } finally {
+    cardSubmitting.value = false;
+  }
+}
+
+async function submitCard(formData, chosenInstallments) {
   if (!gateway.value) {
     toast.error('Pagamento indisponível para esta empresa.');
-    throw new Error('gateway_unavailable');
+    return;
   }
 
   try {
@@ -822,7 +946,7 @@ async function submitCard(formData) {
       card_token: formData.token,
       card_payment_method_id: formData.payment_method_id,
       issuer_id: formData.issuer_id ? String(formData.issuer_id) : null,
-      installments: Number(formData.installments) || 1,
+      installments: chosenInstallments,
       device_id: window.MP_DEVICE_SESSION_ID || null,
       payer: formData.payer,
       ...(splitting.value ? { amount: payAmount.value } : {}),
@@ -834,6 +958,7 @@ async function submitCard(formData) {
       if (order.status !== 'paid') {
         // Pagamento combinado: esta parte foi aprovada, falta o restante.
         toast.success(`Parte aprovada! Falta ${formatCurrency(remaining.value)} para liberar o acesso.`);
+        installments.value = 1; // a próxima parte é outro pagamento, com outra escolha
         scheduleBrickRemount();
 
         return;
@@ -848,7 +973,6 @@ async function submitCard(formData) {
   } catch (e) {
     const firstError = e?.errors ? Object.values(e.errors).flat()[0] : null;
     toast.error(firstError || e?.message || 'Não foi possível concluir o pagamento.');
-    throw e;
   }
 }
 
@@ -1077,18 +1201,6 @@ onBeforeUnmount(() => {
 }
 .split-methods button.active{border-color:var(--accent);background:var(--accent-soft);}
 .card-brick-wrap{display:flex;flex-direction:column;gap:12px;min-width:0;}
-/* Lista de parcelas do Brick: dá respiro entre as opções e a borda (o Brick vem sem padding). */
-.card-brick-wrap :deep(label:has(input[type="radio"])),
-.card-brick-wrap :deep([role="radiogroup"] > *),
-.card-brick-wrap :deep([class*="nstallment"] li){
-  padding-left:18px;padding-right:18px;
-}
-.card-brick-wrap :deep(label:has(input[type="radio"])),
-.card-brick-wrap :deep([role="radiogroup"] > *){
-  padding-top:16px;padding-bottom:16px;
-}
-.card-brick-wrap :deep(input[type="radio"]){margin-right:12px;}
-.card-brick-wrap :deep([class*="nstallment"]){margin-bottom:6px;}
 .checkout-page-head{display:flex;flex-direction:column;gap:5px;}
 .checkout-page-head h1{
   font-size:clamp(34px,3.6vw,48px);font-weight:800;line-height:1.04;letter-spacing:-.04em;
